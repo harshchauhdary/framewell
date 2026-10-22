@@ -64,6 +64,8 @@ No check certifies identity, expression, lighting, image age or government accep
 
 ## Third-party assets
 
+Geist and Geist Mono are distributed under the SIL Open Font License. Their license notices are included in `public/fonts/Geist-OFL.txt` and `public/fonts/GeistMono-OFL.txt`.
+
 MediaPipe Tasks Vision is Apache-2.0 licensed. See `public/vendor/vision/LICENSE` and the package metadata. Model origins:
 
 - https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
