@@ -1,6 +1,6 @@
 # Framewell
 
-An ad-free passport, visa and ID photo studio. Photos, landmarks, masks and exports stay in the client browser. This is a photo preparation tool, not an acceptance certification service.
+Framewell crops and sizes passport, visa and ID photos in the browser. Framing checks cannot certify acceptance.
 
 [Try Framewell](https://framewell.chaudharyharsh.workers.dev/)
 
@@ -62,9 +62,21 @@ Crown position is extrapolated from a face mesh and is an estimate, not a direct
 
 No check certifies identity, expression, lighting, image age or government acceptance. Some authorities prohibit background changes, require approved photographers, or require professional prints. Canada and France passport/ID presets explicitly serve as framing references. The US passport preset is for paper applications, not online renewal. Source review date is in `lib/presets.ts`; requirements are not updated automatically.
 
+## Export sizes
+
+| Preset | Single photo | Pixels | Copies on a 4 × 6 inch sheet |
+| --- | --- | --- | --- |
+| US passport | 2 × 2 inches | 600 × 600 | 2 |
+| Canada passport | 50 × 70 mm | 591 × 827 | 2 |
+| UK and Australia passports, France ID and visa | 35 × 45 mm | 413 × 531 | 8 |
+| US visa and India e-Visa | Digital JPG | 600 × 600 | — |
+| Singapore passport / ID | Digital JPG or PNG | 400 × 514 | — |
+
+Physical sizes are rounded to the nearest pixel at 300 dpi, within 0.043 mm per axis. Sheets are 1800 × 1200 pixels with at least 3 mm of nominal margin and 2 mm gaps. Print on 4 × 6 inch paper in landscape at 100% with automatic resizing and borderless enlargement disabled. Measure between the cut marks to check a particular printer. Some labs apply scaling regardless of the file metadata.
+
 ## Validation
 
-`npm run test` exercises crop/inverse transforms, automatic target proportions, blank-edge detection, export sizes, print placement and JPEG/PNG physical-resolution metadata. The lint configuration excludes supplied, unmodified UI primitives and third-party WASM bundles. These automated checks do not validate real-photo model accuracy; model execution, segmentation edges and mobile interaction also need manual review with representative consented portraits.
+`npm test` checks crop geometry, head guides, custom dimensions, sheet layout, file limits and physical-resolution metadata. The export tests use a simulated browser encoder and record canvas operations. For browser verification, download each permitted format, inspect its pixel size and density, and measure the repeated images on the decoded sheets. Use consented portraits to evaluate face detection and mask quality separately.
 
 ## Third-party assets
 

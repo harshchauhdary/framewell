@@ -23,6 +23,10 @@ export function rotate(p: Point, angle: number): Point {
 export function baseScale(iw: number, ih: number, aspect: number) {
   return Math.max(aspect / iw, 1 / ih);
 }
+// Leave space for shoulders without clipping tall custom head guides.
+export function guideCenterY(heightRatio: number) {
+  return 0.5 - Math.min(0.05, (1 - heightRatio) / 4);
+}
 export function autoFrame(
   face: Face,
   iw: number,
@@ -39,10 +43,10 @@ export function autoFrame(
   const crown = rotate(face.crown, angle),
     chin = rotate(face.chin, angle);
   const height = Math.max(1, chin.y - crown.y);
-  const desiredScale = headRatio(preset) / height;
+  const target = headRatio(preset);
+  const desiredScale = target / height;
   const center = { x: (crown.x + chin.x) / 2, y: crown.y + height / 2 };
-  // Place the head's centre at 45% of the frame, leaving space for shoulders.
-  center.y += 0.05 / desiredScale;
+  center.y += (0.5 - guideCenterY(target)) / desiredScale;
   const sourceCenter = rotate(center, -angle);
   return {
     x: sourceCenter.x / iw,
@@ -89,7 +93,15 @@ export function cropInside(
     { x: 1, y: 1 },
   ].every((p) => {
     const q = inversePoint(p, t, iw, ih, aspect);
-    return q.x >= -0.5 && q.x <= iw + 0.5 && q.y >= -0.5 && q.y <= ih + 0.5;
+    // Only tolerate floating point error. Half a source pixel can become
+    // multiple blank pixels after zooming or enlarging a small original.
+    const epsilon = 1e-7;
+    return (
+      q.x >= -epsilon &&
+      q.x <= iw + epsilon &&
+      q.y >= -epsilon &&
+      q.y <= ih + epsilon
+    );
   });
 }
 export function drawPhoto(

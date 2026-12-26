@@ -126,8 +126,15 @@ export async function exportPhoto({
   format: 'jpeg' | 'png';
   sheet: boolean;
 }) {
-  const [w, h] = outputSize(preset),
-    single = document.createElement('canvas');
+  if (sheet && preset.digitalOnly)
+    throw new Error('This digital preset does not support print sheets.');
+  if (!sheet && preset.jpegOnly && format !== 'jpeg')
+    throw new Error('This document requires a JPG file.');
+
+  const [w, h] = outputSize(preset);
+  if (![w, h].every((value) => Number.isSafeInteger(value) && value > 0))
+    throw new Error('Choose valid photo dimensions.');
+  const single = document.createElement('canvas');
   single.width = w;
   single.height = h;
   drawPhoto(single, source, photo.width, photo.height, transform, background);
@@ -136,25 +143,30 @@ export async function exportPhoto({
     canvas = document.createElement('canvas');
     canvas.width = 1800;
     canvas.height = 1200;
-    const ctx = canvas.getContext('2d')!;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas is unavailable in this browser.');
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, 1800, 1200);
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     const layout = sheetLayout(preset.width, preset.height);
     if (layout.count < 1)
       throw new Error('This photo is too large for a 4 × 6 inch sheet.');
     const px = 300 / 25.4;
     for (let y = 0; y < layout.rows; y++)
       for (let x = 0; x < layout.cols; x++) {
-        const dx = (layout.x + x * (preset.width + layout.gap)) * px,
-          dy = (layout.y + y * (preset.height + layout.gap)) * px;
-        ctx.drawImage(single, dx, dy, preset.width * px, preset.height * px);
+        // Round each origin independently so gaps don't accumulate rounding
+        // error. Copy the finished photo at 1:1 without resampling it.
+        const dx = Math.round(
+            (layout.x + x * (preset.width + layout.gap)) * px,
+          ),
+          dy = Math.round((layout.y + y * (preset.height + layout.gap)) * px);
+        ctx.drawImage(single, dx, dy);
         ctx.strokeStyle = '#bbbbbb';
         ctx.lineWidth = 0.7;
         for (const [cx, cy, sx, sy] of [
           [dx, dy, -1, -1],
-          [dx + preset.width * px, dy, 1, -1],
-          [dx, dy + preset.height * px, -1, 1],
-          [dx + preset.width * px, dy + preset.height * px, 1, 1],
+          [dx + w, dy, 1, -1],
+          [dx, dy + h, -1, 1],
+          [dx + w, dy + h, 1, 1],
         ]) {
           ctx.beginPath();
           ctx.moveTo(cx + sx * 3, cy);
@@ -166,41 +178,36 @@ export async function exportPhoto({
       }
   }
   const mime = `image/${format}`;
-  let quality = 0.95,
-    blob = await blobOf(canvas, mime, quality);
-  // Preserve dimensions while finding the best JPEG quality under an upload cap.
-  if (!sheet && preset.maxKB && format === 'jpeg') {
-    const cap = preset.maxKB * 1024 - 128;
-    if (blob.size > cap) {
-      let low = 0.08,
-        high = 0.95;
-      let best: Blob | null = null;
-      for (let i = 0; i < 9; i++) {
-        quality = (low + high) / 2;
-        const candidate = await blobOf(canvas, mime, quality);
-        if (candidate.size <= cap) {
-          best = candidate;
-          low = quality;
-        } else high = quality;
+  async function encode(quality: number) {
+    const blob = await blobOf(canvas, mime, quality);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const tagged = format === 'jpeg' ? withJpegDpi(bytes) : withPngDpi(bytes);
+    return new Blob([tagged as BlobPart], { type: mime });
+  }
+  // Satisfy upload limits whether a portal uses decimal or binary kilobytes.
+  const min = sheet ? 0 : (preset.minKB ?? 0) * 1024;
+  const max = sheet ? Infinity : (preset.maxKB ?? Infinity) * 1000;
+  let finalBlob = await encode(0.95);
+  if (format === 'jpeg' && (finalBlob.size < min || finalBlob.size > max)) {
+    // Compare the actual tagged file, including any added JFIF header.
+    let low = finalBlob.size < min ? 96 : 0;
+    let high = finalBlob.size < min ? 100 : 94;
+    while (low <= high) {
+      const quality = Math.floor((low + high) / 2);
+      const candidate = await encode(quality / 100);
+      if (candidate.size > max) {
+        high = quality - 1;
+      } else {
+        finalBlob = candidate;
+        low = quality + 1;
       }
-      if (!best)
-        throw new Error(
-          'This image cannot meet the file-size limit at these dimensions. Try a less detailed background.',
-        );
-      blob = best;
-    }
-    if (preset.minKB && blob.size < preset.minKB * 1024) {
-      blob = await blobOf(canvas, mime, 1);
-      if (blob.size < preset.minKB * 1024)
-        throw new Error(
-          'The photo is below the required minimum file size. Use a more detailed, higher-resolution original.',
-        );
     }
   }
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  const tagged = format === 'jpeg' ? withJpegDpi(bytes) : withPngDpi(bytes);
-  const finalBlob = new Blob([tagged as BlobPart], { type: mime });
-  if (!sheet && preset.maxKB && finalBlob.size > preset.maxKB * 1024)
+  if (finalBlob.size < min)
+    throw new Error(
+      'The photo is below the required minimum file size. Use a more detailed, higher-resolution original.',
+    );
+  if (finalBlob.size > max)
     throw new Error('The exported file exceeds this document’s size limit.');
   const url = URL.createObjectURL(finalBlob),
     a = document.createElement('a');

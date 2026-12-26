@@ -2,11 +2,11 @@ import type { Metadata } from 'next';
 import './fonts.css';
 import './globals.css';
 
-
 export const metadata: Metadata = {
-  title: 'Framewell — Passport & visa photo studio',
+  icons: { icon: '/favicon.svg' },
+  title: 'Framewell | Passport and visa photo editor',
   description:
-    'An ad-free photo studio with country-specific passport and visa sizes. Crop, straighten, and change backgrounds entirely on your device.',
+    'Crop and size passport, visa and ID photos for digital applications or printing.',
 };
 
 export default function RootLayout({
@@ -16,11 +16,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body
-        className="antialiased"
-      >
-        {children}
-      </body>
+      <body className="antialiased">{children}</body>
     </html>
   );
 }

@@ -14,10 +14,11 @@ export type Preset = {
   note: string;
   noEdits?: boolean;
   digitalOnly?: boolean;
+  jpegOnly?: boolean;
   maxKB?: number;
   minKB?: number;
 };
-export const REVIEWED = '8 September 2026';
+export const REVIEWED = '26 December 2026';
 export const presets: Preset[] = [
   {
     id: 'us-passport',
@@ -29,10 +30,9 @@ export const presets: Preset[] = [
     head: [25.4, 34.925],
     background: 'White or off-white',
     color: '#ffffff',
-    source:
-      'https://travel.state.gov/content/travel/en/passports/how-apply/photos.html',
+    source: 'https://travel.state.gov/en/passports/apply/help/photos.html',
     sourceName: 'U.S. Department of State',
-    note: 'For paper applications. Online renewal uses a different upload process. Use a recent, unaltered photo with no glasses.',
+    note: 'Use an unaltered photo taken in the last 6 months, without glasses. Online renewal has different requirements.',
     noEdits: true,
   },
   {
@@ -42,15 +42,17 @@ export const presets: Preset[] = [
     document: 'Visa · digital',
     width: 50.8,
     height: 50.8,
-    head: [25.4, 35.05],
+    head: [25.4, 50.8 * 0.69],
     pixels: [600, 600],
     background: 'White or off-white',
     color: '#ffffff',
     source:
       'https://travel.state.gov/content/travel/en/us-visas/visa-information-resources/photos.html',
     sourceName: 'U.S. Department of State',
-    note: 'Head height: 50–69% of the image. JPEG, no more than 240 KB. Check the specific visa application for submission rules.',
+    note: 'Use an unaltered photo. Check the upload instructions for your visa category.',
     noEdits: true,
+    digitalOnly: true,
+    jpegOnly: true,
     maxKB: 240,
   },
   {
@@ -66,7 +68,7 @@ export const presets: Preset[] = [
     source:
       'https://www.canada.ca/en/immigration-refugees-citizenship/services/canadian-passports/photos.html',
     sourceName: 'Immigration, Refugees and Citizenship Canada',
-    note: 'Requires an in-person commercial photographer, professional printing and details on the back. No home prints or digital alterations. This preset is a framing reference.',
+    note: 'Framing reference only. A commercial photographer must take the photo in person. Professional prints with details on the back are required.',
     noEdits: true,
   },
   {
@@ -79,9 +81,9 @@ export const presets: Preset[] = [
     head: [29, 34],
     background: 'Light grey or cream',
     color: '#e6e6e6',
-    source: 'https://www.gov.uk/photos-for-passports',
+    source: 'https://www.gov.uk/photos-for-passports/photo-requirements',
     sourceName: 'HM Passport Office',
-    note: 'Two identical photos taken in the last month. Must be unaltered and not cut down from a larger picture. Online applications need digital photos.',
+    note: 'Provide two identical, unaltered photos taken in the last month. Do not cut them from a larger picture.',
     noEdits: true,
   },
   {
@@ -96,7 +98,7 @@ export const presets: Preset[] = [
     color: '#ffffff',
     source: 'https://www.passports.gov.au/PhotoGuidelines',
     sourceName: 'Australian Passport Office',
-    note: 'Official range: 35–40 mm wide × 45–50 mm high. This preset uses 35 × 45 mm. Photos must be under 6 months old; no retouching.',
+    note: 'Accepted sizes range from 35–40 mm wide and 45–50 mm high. Use an unaltered photo less than 6 months old.',
     noEdits: true,
   },
   {
@@ -110,9 +112,9 @@ export const presets: Preset[] = [
     background: 'Light grey or light blue',
     color: '#e6e6e6',
     source:
-      'https://www.diplomatie.gouv.fr/files/files/le-ministere/missions/note-verbale-2024-0499409_cle0e1fce.pdf',
-    sourceName: 'French Ministry for Europe and Foreign Affairs',
-    note: 'White backgrounds are not accepted. Use a professional photographer or approved booth. This preset is a framing reference.',
+      'https://www.service-public.gouv.fr/particuliers/vosdroits/F10619?lang=fr',
+    sourceName: 'Service Public',
+    note: 'Framing reference only. Use an approved photographer or booth. White backgrounds are not accepted.',
     noEdits: true,
   },
   {
@@ -127,7 +129,7 @@ export const presets: Preset[] = [
     color: '#e6e6e6',
     source: 'https://france-visas.gouv.fr/en-US/web/france-visas/faq',
     sourceName: 'France-Visas',
-    note: 'Uses a 35 × 45 mm frame within the stated 35–40 mm width. Head should occupy about 70–80%. Check your consulate’s instructions.',
+    note: 'Measure from chin to forehead, excluding hair. Check the dimensions with your consulate.',
   },
   {
     id: 'sg-passport',
@@ -141,7 +143,7 @@ export const presets: Preset[] = [
     color: '#ffffff',
     source: 'https://www.ica.gov.sg/photo-guidelines',
     sourceName: 'Immigration & Checkpoints Authority',
-    note: '400 × 514 pixels, up to 8 MB. Do not alter or enhance the photograph. The head guide here is a framing aid, not a published numerical requirement.',
+    note: 'Use an unaltered photo. The head guide is an estimate.',
     noEdits: true,
     digitalOnly: true,
     maxKB: 8000,
@@ -158,10 +160,11 @@ export const presets: Preset[] = [
     color: '#ffffff',
     source: 'https://indianvisaonline.gov.in/evisa/',
     sourceName: 'Indian Visa Online',
-    note: 'Square JPEG, 10 KB–1 MB. Full head visible, centred, no glasses. 600 × 600 is our export size; the head guide is a framing aid, not a published numerical requirement.',
+    note: 'Centre the full head, with eyes open and no glasses. The head guide is an estimate.',
     digitalOnly: true,
     minKB: 10,
-    maxKB: 1024,
+    jpegOnly: true,
+    maxKB: 1000,
   },
   {
     id: 'custom',
@@ -175,7 +178,7 @@ export const presets: Preset[] = [
     color: '#ffffff',
     source: '',
     sourceName: '',
-    note: 'Set the photo and head dimensions to match the instructions from your issuing authority. Custom values are not verified requirements.',
+    note: 'Check these measurements against the issuing authority’s requirements.',
   },
 ];
 export const countries = [...new Set(presets.map((p) => p.country))];
@@ -191,5 +194,33 @@ export function headRatio(p: Preset) {
   return p.head ? (p.head[0] + p.head[1]) / 2 / p.height : 0.68;
 }
 export function ratio(p: Preset) {
-  return p.pixels ? p.pixels[0] / p.pixels[1] : p.width / p.height;
+  // Preview, guides and crop checks must use the same rounded raster as export.
+  const [w, h] = outputSize(p);
+  return w / h;
+}
+
+export const defaultCustom = {
+  width: '35',
+  height: '45',
+  min: '29',
+  max: '34',
+};
+export function customPreset(fields: typeof defaultCustom): Preset | string {
+  const width = Number(fields.width),
+    height = Number(fields.height);
+  const min = Number(fields.min),
+    max = Number(fields.max);
+  if (!(width >= 1 && width <= 100 && height >= 1 && height <= 100))
+    return 'Width and height must be between 1 and 100 mm.';
+  if (!(min >= 1 && max >= 1))
+    return 'Both head heights must be at least 1 mm.';
+  if (min > max) return 'Minimum head height cannot exceed the maximum.';
+  if (max > height)
+    return 'Maximum head height cannot exceed the photo height.';
+  return {
+    ...presets.find((p) => p.id === 'custom')!,
+    width,
+    height,
+    head: [min, max],
+  };
 }

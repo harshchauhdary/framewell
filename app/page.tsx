@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   useMemo,
@@ -11,13 +12,11 @@ import {
   ScanFace,
   ShieldCheck,
   ArrowUpFromLine,
-  ArrowRight,
   Check,
-  ChevronRight,
   Crop,
   RotateCcw,
   RotateCw,
-  WandSparkles,
+  FileText,
   ImagePlus,
   Download,
   SlidersHorizontal,
@@ -28,11 +27,9 @@ import {
   CircleHelp,
   X,
   LoaderCircle,
-  LockKeyhole,
   Image as ImageIcon,
   Ruler,
   Printer,
-  CheckCircle2,
   RefreshCw,
 } from 'lucide-react';
 import { Slider } from '@/components/ui/slider';
@@ -66,9 +63,13 @@ import {
   headRatio,
   outputSize,
   REVIEWED,
+  type Preset,
+  customPreset,
+  defaultCustom,
 } from '@/lib/presets';
 import {
   autoFrame,
+  guideCenterY,
   baseScale,
   cropInside,
   drawPhoto,
@@ -112,17 +113,18 @@ function Range({
   suffix?: string;
   disabled?: boolean;
 }) {
+  const labelId = useId();
   return (
     <div className="range-control">
       <div className="range-label">
-        <span>{label}</span>
+        <span id={labelId}>{label}</span>
         <output>
-          {Math.round(value * 10) / 10}
+          {Number(value.toFixed(step === 0.01 ? 2 : 1))}
           {suffix}
         </output>
       </div>
       <Slider
-        aria-label={label}
+        aria-labelledby={labelId}
         value={[value]}
         min={min}
         max={max}
@@ -133,25 +135,23 @@ function Range({
     </div>
   );
 }
+function fileLimit(preset: Preset) {
+  if (!preset.maxKB) return null;
+  const limit =
+    preset.maxKB >= 1000 ? `${preset.maxKB / 1000} MB` : `${preset.maxKB} KB`;
+  return preset.minKB ? `${preset.minKB} KB–${limit}` : `Up to ${limit}`;
+}
+
 export default function Home() {
   const [presetId, setPresetId] = useState('us-passport');
-  const [custom, setCustom] = useState({
-    width: 35,
-    height: 45,
-    min: 29,
-    max: 34,
-  });
-  const preset = useMemo(() => {
-    const p = presets.find((p) => p.id === presetId)!;
-    return p.id === 'custom'
-      ? {
-          ...p,
-          width: custom.width,
-          height: custom.height,
-          head: [custom.min, custom.max] as [number, number],
-        }
-      : p;
-  }, [presetId, custom]);
+  const [custom, setCustom] = useState(defaultCustom);
+  const customSize = useMemo(() => customPreset(custom), [custom]);
+  const customError =
+    presetId === 'custom' && typeof customSize === 'string' ? customSize : '';
+  const preset =
+    presetId === 'custom' && typeof customSize !== 'string'
+      ? customSize
+      : presets.find((p) => p.id === presetId)!;
   const [photo, setPhoto] = useState<LoadedPhoto | null>(null);
   const [transform, setTransform] = useState<Transform>(initialTransform);
   const [face, setFace] = useState<Face | null>(null);
@@ -165,7 +165,8 @@ export default function Home() {
   const [tab, setTab] = useState('crop');
   const [help, setHelp] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const [format, setFormat] = useState('jpeg');
+  const [format, setFormat] = useState<'jpeg' | 'png'>('jpeg');
+  const [exportError, setExportError] = useState('');
   const [exportMode, setExportMode] = useState('single');
   const [markMode, setMarkMode] = useState<'crown' | 'chin' | null>(null);
   const [markedCrown, setMarkedCrown] = useState<{
@@ -186,7 +187,17 @@ export default function Home() {
     [outW, outH] = outputSize(preset);
   const layout = sheetLayout(preset.width, preset.height);
   const selectedDocs = presets.filter((p) => p.country === preset.country);
-  const disabled = !photo || !!busy;
+  const disabled = !photo || !!busy || !!customError;
+  const dimensions = preset.digitalOnly
+    ? `${outW} × ${outH} px`
+    : `${preset.width} × ${preset.height} mm`;
+  const sheetAvailable = !preset.digitalOnly && layout.count > 0;
+  const headRange = preset.head
+    ?.map((n) =>
+      preset.digitalOnly ? Math.round((n / preset.height) * 100) : n,
+    )
+    .join('–');
+  const measuredUnit = preset.digitalOnly ? '%' : ' mm';
   const projected =
     photo && face
       ? {
@@ -211,8 +222,17 @@ export default function Home() {
     : null;
   const headOK =
     measured !== null && preset.head
-      ? measured >= preset.head[0] && measured <= preset.head[1]
+      ? measured >= preset.head[0] - 1e-7 && measured <= preset.head[1] + 1e-7
       : null;
+  const headClipped =
+    projected &&
+    (projected.crown.x < 0 ||
+      projected.crown.x > 1 ||
+      projected.chin.x < 0 ||
+      projected.chin.x > 1 ||
+      projected.crown.y < 0 ||
+      projected.chin.y > 1 ||
+      projected.crown.y >= projected.chin.y);
   const inside = photo
     ? cropInside(transform, photo.width, photo.height, aspect)
     : true;
@@ -232,7 +252,7 @@ export default function Home() {
         transform,
         bg === 'original' ? '#ffffff' : bg,
       );
-  }, [photo, transform, cutout, bg, aspect]);
+  }, [photo, transform, cutout, bg, outW, outH, customError]);
   useEffect(
     () => () => {
       job.current++;
@@ -241,7 +261,13 @@ export default function Home() {
   );
 
   function choosePreset(id: string) {
-    const next = presets.find((p) => p.id === id)!;
+    if (id === presetId) return;
+    const next =
+      id === 'custom' && typeof customSize !== 'string'
+        ? customSize
+        : presets.find((p) => p.id === id)!;
+    setMarkMode(null);
+    if (next.jpegOnly) setFormat('jpeg');
     setPresetId(id);
     setBg('original');
     setExportMode('single');
@@ -252,8 +278,8 @@ export default function Home() {
     setMessage('');
   }
   async function detect(p: LoadedPhoto, token: number) {
-    setBusy('Finding your face…');
-    setFaceState('Finding facial landmarks on your device');
+    setBusy('Detecting face…');
+    setFaceState('');
     try {
       const { detectFace } = await import('@/lib/vision');
       if (token !== job.current) return;
@@ -262,8 +288,8 @@ export default function Home() {
       if (result.count !== 1 || !result.face) {
         setFaceState(
           result.count > 1
-            ? 'Multiple faces found. Choose a photo with only you.'
-            : 'No face found. Use the controls or mark your head manually.',
+            ? 'Multiple faces found. Choose a photo of one person.'
+            : 'No face detected. Mark the crown and chin manually.',
         );
         return;
       }
@@ -271,12 +297,12 @@ export default function Home() {
       setTransform(
         autoFrame(result.face, p.width, p.height, latestPreset.current),
       );
-      setFaceState('Face found · framing estimated');
+      setFaceState('Check the estimated crown and chin positions.');
       setManualMarks(false);
     } catch {
       if (token === job.current)
         setFaceState(
-          'Automatic detection is unavailable. You can still crop and mark your head manually.',
+          'Face detection unavailable. Mark the crown and chin manually.',
         );
     } finally {
       if (token === job.current) {
@@ -294,12 +320,12 @@ export default function Home() {
       return;
     }
     if (file.size > 25 * 1024 * 1024) {
-      setMessage('This photo is over 25 MB. Please choose a smaller copy.');
+      setMessage('Choose a photo of 25 MB or less.');
       return;
     }
     const token = ++job.current;
     busyRef.current = true;
-    setBusy('Opening your photo…');
+    setBusy('Opening photo…');
     setMessage('');
     try {
       const bitmap = await createImageBitmap(file, {
@@ -307,7 +333,7 @@ export default function Home() {
       });
       if (bitmap.width * bitmap.height > 80000000) {
         bitmap.close();
-        throw new Error('Please choose a photo smaller than 80 megapixels.');
+        throw new Error('Choose a photo of 80 megapixels or less.');
       }
       const scale = Math.min(1, 4096 / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement('canvas');
@@ -324,6 +350,8 @@ export default function Home() {
         height: canvas.height,
       };
       setPhoto(p);
+      setGuides(true);
+      setTab('crop');
       setFace(null);
       setCutout(null);
       setBg('original');
@@ -364,7 +392,7 @@ export default function Home() {
     } catch {
       if (token === job.current)
         setMessage(
-          'Background removal could not run in this browser. Try a current version of Chrome, Edge or Safari. Your original photo is unchanged.',
+          'Background removal failed. Try the latest Chrome, Edge or Safari.',
         );
     } finally {
       if (token === job.current) {
@@ -422,7 +450,8 @@ export default function Home() {
         });
         setManualMarks(true);
         setMarkMode(null);
-        setFaceState('Head size measured from your marks');
+        setFaceState('Head height measured from your marks.');
+        setGuides(true);
         setMessage(
           'Crown and chin updated. Use Auto-frame to fit the selected size.',
         );
@@ -456,7 +485,8 @@ export default function Home() {
     job.current++;
     setBusy('');
     busyRef.current = false;
-    setFaceState('Automatic processing cancelled. Manual controls are ready.');
+    if (face) setMessage('Processing cancelled.');
+    else setFaceState('Processing cancelled. Use the manual controls.');
     const { cancelProcessing } = await import('@/lib/vision');
     cancelProcessing();
   }
@@ -464,12 +494,19 @@ export default function Home() {
     setTransform(initialTransform);
     setBg('original');
     setMarkMode(null);
-    setMessage('Edits reset. Your original photo is preserved.');
+    setMessage('Edits reset.');
   }
   async function download() {
-    if (!photo) return;
+    if (
+      !photo ||
+      disabled ||
+      !inside ||
+      (exportMode === 'sheet' && !sheetAvailable)
+    )
+      return;
+    setExportError('');
     busyRef.current = true;
-    setBusy('Preparing your download…');
+    setBusy('Preparing download…');
     setMessage('');
     try {
       const { exportPhoto } = await import('@/lib/export');
@@ -479,24 +516,24 @@ export default function Home() {
         transform,
         preset,
         background: bg === 'original' ? '#ffffff' : bg,
-        format: format as 'jpeg' | 'png',
+        format,
         sheet: exportMode === 'sheet',
       });
       setExportOpen(false);
-      setMessage('Your photo is ready. The download has started.');
+      setMessage('Download started.');
     } catch (e) {
-      setMessage(
-        e instanceof Error
-          ? e.message
-          : 'Could not create the download. Please try again.',
+      setExportError(
+        e instanceof Error ? e.message : 'Download failed. Try again.',
       );
     } finally {
       setBusy('');
       busyRef.current = false;
     }
   }
-  const gTop = projected?.crown.y ?? 0.45 - headRatio(preset) / 2,
-    gBottom = projected?.chin.y ?? 0.45 + headRatio(preset) / 2;
+  const guideHeight = headRatio(preset);
+  const guideCenter = guideCenterY(guideHeight);
+  const gTop = projected?.crown.y ?? guideCenter - guideHeight / 2,
+    gBottom = projected?.chin.y ?? guideCenter + guideHeight / 2;
 
   return (
     <div className="studio-app">
@@ -507,246 +544,203 @@ export default function Home() {
           </span>
           framewell<span className="brand-dot">.</span>
         </Link>
-        <span className="header-caption">PASSPORT PHOTO STUDIO</span>
-        <div className="header-actions">
-          <span className="privacy-badge">
-            <span />
-            On your device. Always.
-          </span>
-          <button
-            className="icon-button"
-            aria-label="Photo tips and privacy"
-            onClick={() => setHelp(true)}
-          >
-            <CircleHelp size={20} />
-          </button>
-        </div>
+        <h1>Passport photo editor</h1>
+        <button
+          className="help-button"
+          aria-label="Photo tips and privacy"
+          onClick={() => setHelp(true)}
+        >
+          <CircleHelp size={18} /> Photo tips &amp; privacy
+        </button>
       </header>
       <main>
-        <div className="workspace-heading">
-          <div>
-            <div className="eyebrow">
-              A LITTLE PREP. A WORLD OF POSSIBILITIES.
-            </div>
-            <h1>Your photo. Ready for what’s next.</h1>
-            <p>Passport, visa or ID. The right fit, without the fuss.</p>
-          </div>
-          <span className="free-label">
-            <CheckCircle2 size={16} /> Free to use. No ads.
-          </span>
-        </div>
-        <nav className="steps" aria-label="Photo workflow">
-          <div className="step active">
-            <span className="step-number">1</span>
-            <strong>Choose your document</strong>
-            <span className="step-description">Find the right dimensions</span>
-          </div>
-          <ChevronRight className="step-chevron" />
-          <div className={`step ${photo ? 'active' : ''}`}>
-            <span className="step-number">2</span>
-            <strong>Make it picture-ready</strong>
-            <span className="step-description">Add and adjust your photo</span>
-          </div>
-          <ChevronRight className="step-chevron" />
-          <div className="step">
-            <span className="step-number">3</span>
-            <strong>Download & go</strong>
-            <span className="step-description">
-              Digital photo or print sheet
-            </span>
-          </div>
-        </nav>
         <div className="editor-grid">
           <aside className="document-panel">
             <div className="panel-title">
               <span className="small-icon">
-                <ScanFace size={18} />
+                <FileText size={18} />
               </span>
               <h2>Document details</h2>
             </div>
-            <label className="field-label" htmlFor="country">
-              Country / region
-            </label>
-            <Combobox
-              items={countries}
-              value={preset.country}
-              onValueChange={(v) => {
-                if (v) choosePreset(presets.find((p) => p.country === v)!.id);
-              }}
-            >
-              <ComboboxInput
-                id="country"
-                className="country-input"
-                placeholder="Find your country"
-                disabled={!!busy}
-              />
-              <ComboboxContent>
-                <ComboboxEmpty>
-                  No matching country. Choose Custom size.
-                </ComboboxEmpty>
-                <ComboboxList>
-                  {(country: string) => (
-                    <ComboboxItem key={country} value={country}>
-                      {presets.find((p) => p.country === country)?.flag}{' '}
-                      {country}
-                    </ComboboxItem>
-                  )}
-                </ComboboxList>
-              </ComboboxContent>
-            </Combobox>
-            <label
-              className="field-label"
-              id="document-label"
-              htmlFor="document-type"
-            >
-              Document type
-            </label>
-            <Select
-              value={preset.id}
-              onValueChange={(v) => {
-                if (v) choosePreset(v);
-              }}
-              disabled={!!busy}
-            >
-              <SelectTrigger
-                id="document-type"
-                aria-labelledby="document-label"
-                className="document-select"
-              >
-                <SelectValue>{preset.document}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {selectedDocs.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.document}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="document-fields">
+              <div>
+                <label className="field-label" htmlFor="country">
+                  Country / region
+                </label>
+                <Combobox
+                  items={countries}
+                  disabled={!!busy}
+                  value={preset.country}
+                  onValueChange={(v) => {
+                    if (v)
+                      choosePreset(presets.find((p) => p.country === v)!.id);
+                  }}
+                >
+                  <ComboboxInput
+                    id="country"
+                    className="country-input"
+                    placeholder="Search countries"
+                    disabled={!!busy}
+                  />
+                  <ComboboxContent>
+                    <ComboboxEmpty>
+                      No matching country. Choose Custom size.
+                    </ComboboxEmpty>
+                    <ComboboxList>
+                      {(country: string) => (
+                        <ComboboxItem key={country} value={country}>
+                          {presets.find((p) => p.country === country)?.flag}{' '}
+                          {country}
+                        </ComboboxItem>
+                      )}
+                    </ComboboxList>
+                  </ComboboxContent>
+                </Combobox>
+              </div>
+              <div>
+                <label
+                  className="field-label"
+                  id="document-label"
+                  htmlFor="document-type"
+                >
+                  Document type
+                </label>
+                <Select
+                  value={preset.id}
+                  onValueChange={(v) => {
+                    if (v) choosePreset(v);
+                  }}
+                  disabled={!!busy}
+                >
+                  <SelectTrigger
+                    id="document-type"
+                    aria-labelledby="document-label"
+                    className="document-select"
+                  >
+                    <SelectValue>{preset.document}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {selectedDocs.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.document}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
             {preset.id === 'custom' && (
               <div className="custom-fields">
                 {(
                   [
-                    { key: 'width', label: 'Width (mm)', max: 100 },
-                    { key: 'height', label: 'Height (mm)', max: 100 },
-                    { key: 'min', label: 'Head min (mm)', max: custom.max },
-                    { key: 'max', label: 'Head max (mm)', max: custom.height },
+                    { key: 'width', label: 'Width (mm)' },
+                    { key: 'height', label: 'Height (mm)' },
+                    { key: 'min', label: 'Head min (mm)' },
+                    { key: 'max', label: 'Head max (mm)' },
                   ] as const
                 ).map((f) => (
                   <label key={f.key}>
                     {f.label}
                     <input
                       type="number"
-                      min={f.key === 'max' ? custom.min : 1}
-                      max={f.max}
+                      min={1}
+                      max={100}
+                      step="any"
+                      disabled={!!busy}
                       value={custom[f.key]}
+                      aria-describedby={customError ? 'size-error' : undefined}
                       onChange={(e) => {
-                        const val = Number(e.target.value);
-                        if (val > 0 && val <= f.max)
-                          setCustom((c) => {
-                            const next = { ...c, [f.key]: val };
-                            next.max = Math.min(next.max, next.height);
-                            next.min = Math.min(next.min, next.max);
-                            return next;
-                          });
+                        const fields = { ...custom, [f.key]: e.target.value };
+                        setCustom(fields);
+                        setMarkMode(null);
+                        setExportMode('single');
+                        const next = customPreset(fields);
+                        if (photo && face && typeof next !== 'string')
+                          setTransform(
+                            autoFrame(face, photo.width, photo.height, next),
+                          );
                       }}
                     />
                   </label>
                 ))}
               </div>
             )}
-            <div className="spec-card">
-              <div className="spec-card-header">
-                <span>{preset.flag}</span>
-                <div>
-                  <strong>{preset.country}</strong>
-                  <span>{preset.document}</span>
+            {customError ? (
+              <p role="alert" className="warning-text" id="size-error">
+                {customError}
+              </p>
+            ) : (
+              <>
+                <div className="spec-card">
+                  <div className="spec-heading">
+                    <span>Photo size</span>
+                    <span aria-hidden="true">{preset.flag}</span>
+                  </div>
+                  <div className="dimension-display">{dimensions}</div>
+                  <dl>
+                    {!preset.digitalOnly && (
+                      <div>
+                        <dt>At 300 dpi</dt>
+                        <dd>
+                          {outW} × {outH} px
+                        </dd>
+                      </div>
+                    )}
+                    {headRange && (
+                      <div>
+                        <dt>Head height</dt>
+                        <dd>
+                          {headRange}
+                          {measuredUnit}
+                        </dd>
+                      </div>
+                    )}
+                    <div>
+                      <dt>Background</dt>
+                      <dd>{preset.background}</dd>
+                    </div>
+                    {preset.maxKB && (
+                      <div>
+                        <dt>{preset.jpegOnly ? 'JPG' : 'JPG or PNG'}</dt>
+                        <dd>{fileLimit(preset)}</dd>
+                      </div>
+                    )}
+                  </dl>
                 </div>
-              </div>
-              <div className="dimension-display">
-                <span>{preset.digitalOnly ? outW : preset.width}</span>
-                <span className="times">×</span>
-                <span>{preset.digitalOnly ? outH : preset.height}</span>
-                <small>{preset.digitalOnly ? 'px' : 'mm'}</small>
-              </div>
-              <div className="spec-divider" />
-              <dl>
-                <div>
-                  <dt>Head height</dt>
-                  <dd>
-                    {preset.head
-                      ? `${+preset.head[0].toFixed(1)}–${+preset.head[1].toFixed(1)} mm`
-                      : 'Visual guide only'}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Head / photo ratio</dt>
-                  <dd>
-                    {preset.head
-                      ? `${Math.round((preset.head[0] / preset.height) * 100)}–${Math.round((preset.head[1] / preset.height) * 100)}%`
-                      : 'Not specified'}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Background</dt>
-                  <dd>{preset.background}</dd>
-                </div>
-                <div>
-                  <dt>Export size</dt>
-                  <dd>
-                    {outW} × {outH} px
-                  </dd>
-                </div>
-              </dl>
-              {preset.source && (
-                <a
-                  className="source-link"
-                  href={preset.source}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Official requirements <ExternalLink size={13} />
-                </a>
-              )}
-            </div>
-            <div className="document-note">
-              <Info size={16} />
-              <p>{preset.note}</p>
-            </div>
-            <div className="local-note">
-              <ShieldCheck size={21} />
-              <div>
-                <strong>Your photo stays yours.</strong>
-                <p>Opened, edited and exported here. Never uploaded.</p>
-              </div>
-            </div>
+                <p className="document-note">{preset.note}</p>
+                {preset.source && (
+                  <a
+                    className="source-link"
+                    href={preset.source}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Official requirements <ExternalLink size={14} />
+                  </a>
+                )}
+              </>
+            )}
           </aside>
           <section className="canvas-panel" aria-label="Photo workspace">
-            <div className="canvas-toolbar">
-              <div>
-                <span className="status-dot" />{' '}
-                {photo ? 'Your photo' : 'Photo workspace'}
-              </div>
-              {photo ? (
+            {photo && (
+              <div className="canvas-toolbar">
+                <span className="filename" title={photo.name}>
+                  {photo.name}
+                </span>
                 <button
                   disabled={!!busy}
                   onClick={() => fileInput.current?.click()}
                   className="text-button"
                 >
-                  <ImagePlus size={15} />
-                  Replace photo
+                  <ImagePlus size={16} /> Replace photo
                 </button>
-              ) : (
-                <span className="canvas-label">
-                  YOUR NEXT ADVENTURE STARTS HERE
-                </span>
-              )}
-            </div>
+              </div>
+            )}
             <input
               ref={fileInput}
               type="file"
               accept="image/jpeg,image/png,image/webp"
-              className="sr-only"
+              hidden
               aria-label="Choose your photo"
               onChange={(e) => {
                 void loadFile(e.target.files?.[0]);
@@ -774,36 +768,25 @@ export default function Home() {
                     <span />
                     <span />
                   </div>
-                  <div className="upload-icon">
-                    <ImagePlus size={33} strokeWidth={1.4} />
-                    <span className="upload-plus">+</span>
+                  <div className="photo-stack" aria-hidden="true">
+                    <div className="portrait">
+                      <span />
+                    </div>
                   </div>
-                  <h2>A good photo starts here.</h2>
-                  <p>
-                    Drop your photo in, and we’ll find
-                    <br />
-                    the right frame for you.
-                  </p>
+                  <h2>Drop a photo here</h2>
+                  <small>JPG, PNG or WebP · Up to 25 MB</small>
                   <button
                     className="primary-button upload-button"
                     disabled={!!busy}
                     onClick={() => fileInput.current?.click()}
                   >
-                    <ArrowUpFromLine size={17} />
+                    <ArrowUpFromLine size={18} />
                     Choose a photo
-                    <ArrowRight size={16} />
                   </button>
-                  <small>JPG, PNG or WebP · up to 25 MB</small>
-                  <div className="upload-private">
-                    <LockKeyhole size={12} /> Your photo never leaves this
-                    device
-                  </div>
                 </div>
               ) : (
-                <div className="photo-surround">
-                  <div className="photo-dimension top">
-                    {preset.digitalOnly ? `${outW} px` : `${preset.width} mm`}
-                  </div>
+                <div className="photo-surround" hidden={!!customError}>
+                  <div className="photo-dimension top">{dimensions}</div>
                   <div
                     className={`photo-frame ${markMode ? 'marking' : ''}`}
                     style={{
@@ -813,12 +796,12 @@ export default function Home() {
                   >
                     <canvas
                       ref={preview}
-                      width={Math.round(800 * aspect)}
-                      height={800}
+                      width={outW}
+                      height={outH}
                       aria-label={
                         markMode
-                          ? `Click the ${markMode} of your head`
-                          : 'Photo preview. Drag to move; use arrow keys for fine adjustment.'
+                          ? `Select the ${markMode}`
+                          : 'Photo preview. Drag to move or use arrow keys for fine adjustment.'
                       }
                       tabIndex={0}
                       onPointerDown={beginPan}
@@ -831,37 +814,47 @@ export default function Home() {
                       }}
                       onKeyDown={(e) => {
                         if (disabled) return;
-                        const delta = e.shiftKey ? 0.02 : 0.003;
+                        const key = e.key;
                         if (
-                          [
+                          ![
                             'ArrowLeft',
                             'ArrowRight',
                             'ArrowUp',
                             'ArrowDown',
-                          ].includes(e.key)
-                        ) {
-                          e.preventDefault();
-                          setTransform((t) => ({
+                          ].includes(key)
+                        )
+                          return;
+                        e.preventDefault();
+                        const step = e.shiftKey ? 10 : 1;
+                        const dx =
+                          key === 'ArrowLeft'
+                            ? step
+                            : key === 'ArrowRight'
+                              ? -step
+                              : 0;
+                        const dy =
+                          key === 'ArrowUp'
+                            ? step
+                            : key === 'ArrowDown'
+                              ? -step
+                              : 0;
+                        setTransform((t) => {
+                          const point = inversePoint(
+                            { x: 0.5 + dx / outW, y: 0.5 + dy / outH },
+                            t,
+                            photo.width,
+                            photo.height,
+                            aspect,
+                          );
+                          return {
                             ...t,
-                            x:
-                              t.x +
-                              (e.key === 'ArrowLeft'
-                                ? delta
-                                : e.key === 'ArrowRight'
-                                  ? -delta
-                                  : 0),
-                            y:
-                              t.y +
-                              (e.key === 'ArrowUp'
-                                ? delta
-                                : e.key === 'ArrowDown'
-                                  ? -delta
-                                  : 0),
-                          }));
-                        }
+                            x: point.x / photo.width,
+                            y: point.y / photo.height,
+                          };
+                        });
                       }}
                     />
-                    {guides && (
+                    {guides && !markMode && (
                       <div className="guides" aria-hidden="true">
                         <div className="center-guide" />
                         <div
@@ -888,22 +881,24 @@ export default function Home() {
                   </div>
                   <div className="photo-dimension bottom">
                     {markMode ? (
-                      `Click the ${markMode} of your head`
+                      `Select the ${markMode}`
                     ) : (
                       <>
                         {' '}
-                        <Move size={13} /> Drag to reposition · arrow keys for
-                        precision
+                        <Move size={13} /> Drag or use arrow keys to reposition
                       </>
                     )}
                   </div>
                 </div>
               )}
-              {busy && (
+              {photo && customError && (
+                <p>Correct the dimensions to preview the crop.</p>
+              )}
+              {busy && !exportOpen && (
                 <output className="processing-overlay">
                   <LoaderCircle className="spinning" size={27} />
                   <strong>{busy}</strong>
-                  <span>Processing on your device</span>
+
                   {photo && (
                     <button
                       className="cancel-processing"
@@ -915,46 +910,23 @@ export default function Home() {
                 </output>
               )}
             </div>
-            <div className="canvas-bottom">
-              <span>
-                {photo ? (
-                  <>
-                    <ImageIcon size={14} />
-                    <span className="filename">{photo.name}</span>
-                  </>
-                ) : (
-                  <>
-                    <ScanFace size={15} />
-                    Face the camera. Keep a neutral expression.
-                  </>
-                )}
-              </span>
-              <span>
-                {photo ? (
-                  `${photo.width} × ${photo.height}`
-                ) : (
-                  <>
-                    <span className="mini-dot" /> Original quality
-                  </>
-                )}
-              </span>
-            </div>
-            {photo && (
+            {photo && !customError && !busy && (
               <div className="photo-feedback" aria-live="polite">
                 <span>
-                  <ScanFace size={14} />
+                  <ScanFace size={16} />
                   {faceState}
+                </span>
+                <span>
+                  {photo.width} × {photo.height} px
                 </span>
                 {!inside && (
                   <p className="warning-text">
-                    The crop extends beyond your photo. Zoom in or move the
-                    photo to avoid blank edges.
+                    Zoom in or move the photo to remove blank edges.
                   </p>
                 )}
                 {sampling > 1.05 && (
                   <p className="warning-text">
-                    This crop needs upscaling. Use a higher-resolution photo for
-                    a sharper result.
+                    This crop requires upscaling. Use a higher-resolution photo.
                   </p>
                 )}
               </div>
@@ -965,10 +937,10 @@ export default function Home() {
               <span className="small-icon">
                 <SlidersHorizontal size={17} />
               </span>
-              <h2>Finishing touches</h2>
+              <h2>Adjustments</h2>
             </div>
             <Tabs value={tab} onValueChange={(v) => setTab(v as string)}>
-              <TabsList className="edit-tabs">
+              <TabsList className="edit-tabs" aria-label="Adjustments">
                 <TabsTrigger value="crop">
                   <Crop size={15} />
                   Frame
@@ -978,15 +950,17 @@ export default function Home() {
                   Background
                 </TabsTrigger>
               </TabsList>
-              <TabsContent value="crop">
+              <TabsContent value="crop" className="crop-controls">
                 <button
                   className="auto-button"
                   disabled={disabled}
                   onClick={() => {
+                    setMarkMode(null);
                     if (photo && face) {
                       setTransform(
                         autoFrame(face, photo.width, photo.height, preset),
                       );
+                      setGuides(true);
                       setMessage(
                         'Photo framed. Check the crown and chin guides.',
                       );
@@ -996,12 +970,9 @@ export default function Home() {
                     }
                   }}
                 >
-                  <WandSparkles size={17} />
-                  Auto-frame photo<span>LOCAL AI</span>
+                  <ScanFace size={17} />
+                  Auto-frame photo
                 </button>
-                <p className="control-hint">
-                  Centres your face and aligns your eyes.
-                </p>
                 <fieldset disabled={disabled} className="adjust-controls">
                   <Range
                     label="Zoom"
@@ -1045,53 +1016,64 @@ export default function Home() {
                       Rotate right
                     </button>
                   </div>
-                  <div className="toggle-row">
-                    <label htmlFor="show-guides">Show face guides</label>
-                    <Switch
-                      id="show-guides"
-                      checked={guides}
-                      onCheckedChange={setGuides}
-                    />
-                  </div>
-                  <button
-                    className="mark-button"
-                    onClick={() => {
-                      setMarkMode(markMode ? null : 'crown');
-                      setGuides(false);
-                    }}
-                  >
-                    <Ruler size={15} />
-                    {markMode ? 'Cancel marking' : 'Mark crown & chin manually'}
-                  </button>
                 </fieldset>
-                <div className="head-readout">
-                  <div>
-                    <span>Head size {manualMarks ? '' : '(estimated)'}</span>
-                    <strong>
-                      {measured !== null ? `${measured.toFixed(1)} mm` : '—'}
-                    </strong>
-                  </div>
-                  <p>
-                    {headOK === true ? (
-                      <>
-                        <Check size={13} /> Within the selected range
-                      </>
-                    ) : headOK === false ? (
-                      <>
-                        <Info size={13} /> Adjust zoom to match the range
-                      </>
-                    ) : (
-                      'Add a photo to check your framing'
-                    )}
-                  </p>
+                <div className="toggle-row">
+                  <label htmlFor="show-guides">Show face guides</label>
+                  <Switch
+                    id="show-guides"
+                    checked={guides}
+                    disabled={disabled || !!markMode}
+                    onCheckedChange={setGuides}
+                  />
                 </div>
+                <button
+                  className="mark-button"
+                  disabled={disabled}
+                  onClick={() => {
+                    if (!markMode) preview.current?.focus();
+                    setMarkMode(markMode ? null : 'crown');
+                    setMessage('');
+                  }}
+                >
+                  <Ruler size={15} />
+                  {markMode ? 'Cancel marking' : 'Mark crown & chin manually'}
+                </button>
+                {measured !== null && !customError && (
+                  <div className="head-readout" aria-live="polite">
+                    <div>
+                      <span>
+                        {manualMarks ? 'Head height' : 'Est. head height'}
+                      </span>
+                      <strong>
+                        {measured > 0
+                          ? (preset.digitalOnly
+                              ? (measured / preset.height) * 100
+                              : measured
+                            ).toFixed(1) + measuredUnit
+                          : '—'}
+                      </strong>
+                    </div>
+                    {headClipped ? (
+                      <p className="warning-text">
+                        Keep the whole head upright and in frame.
+                      </p>
+                    ) : headOK === true ? (
+                      <p>
+                        <Check size={14} /> Within range
+                      </p>
+                    ) : headOK === false ? (
+                      <p className="warning-text">
+                        Adjust zoom to {headRange}
+                        {measuredUnit}.
+                      </p>
+                    ) : null}
+                  </div>
+                )}
               </TabsContent>
               <TabsContent value="background">
-                <p className="background-intro">
-                  Keep the original or choose a clean background.
-                </p>
                 <button
                   className={`original-bg ${bg === 'original' ? 'selected' : ''}`}
+                  aria-pressed={bg === 'original'}
                   disabled={disabled}
                   onClick={() => void changeBackground('original')}
                 >
@@ -1103,6 +1085,7 @@ export default function Home() {
                     <button
                       className={bg === c.value ? 'selected' : ''}
                       key={c.value}
+                      aria-pressed={bg === c.value}
                       disabled={disabled}
                       onClick={() => void changeBackground(c.value)}
                     >
@@ -1127,14 +1110,10 @@ export default function Home() {
                   <Info size={16} />
                   <p>
                     {preset.noEdits
-                      ? 'This document requires an unaltered photo. Replacing the background can make it unsuitable for submission. Use the original background for your application.'
-                      : 'Check your issuing authority’s editing rules before replacing the background. Inspect hair and clothing edges after removal.'}
+                      ? 'This document requires an unaltered photo. Keep the original background.'
+                      : 'Check whether edits are allowed. Inspect hair and clothing edges after removal.'}
                   </p>
                 </div>
-                <p className="control-hint">
-                  Only the background changes. No face retouching or beauty
-                  filters.
-                </p>
               </TabsContent>
             </Tabs>
             <div className="adjust-bottom">
@@ -1149,17 +1128,15 @@ export default function Home() {
               <button
                 className="primary-button download-button"
                 disabled={disabled}
-                onClick={() => setExportOpen(true)}
+                onClick={() => {
+                  setExportError('');
+                  setMessage('');
+                  setExportOpen(true);
+                }}
               >
                 <Download size={17} />
                 Download photo
-                <ArrowRight size={16} />
               </button>
-              <p>
-                {photo
-                  ? `${outW} × ${outH} px · No watermark`
-                  : 'Add a photo to start editing'}
-              </p>
             </div>
           </aside>
         </div>
@@ -1172,79 +1149,49 @@ export default function Home() {
             </button>
           </output>
         )}
-        <footer className="workspace-footer">
-          <span>
-            <ShieldCheck size={15} />
-            Private by design
-            <span className="footer-divider" />
-            No uploads
-            <span className="footer-divider" />
-            No watermarks
-          </span>
-          <button onClick={() => setHelp(true)}>
-            A few tips for a better photo
-            <ArrowRight size={14} />
-          </button>
-        </footer>
       </main>
       <Dialog open={help} onOpenChange={setHelp}>
         <DialogContent className="help-dialog">
-          <DialogTitle>Start with a good original.</DialogTitle>
-          <DialogDescription>
-            Good framing helps. Lighting, expression and your document’s rules
-            matter too.
-          </DialogDescription>
+          <DialogTitle>Photo tips &amp; privacy</DialogTitle>
           <ul className="tips-list">
             <li>
-              <span>01</span>
-              <div>
-                <strong>Look straight ahead</strong>
-                <p>
-                  Ask someone to take the photo at eye level. Keep your head
-                  upright, eyes open and expression neutral.
-                </p>
-              </div>
+              <strong>Position</strong>
+              <p>
+                Face the camera at eye level. Keep your head upright, eyes open
+                and expression neutral.
+              </p>
             </li>
             <li>
-              <span>02</span>
-              <div>
-                <strong>Find even daylight</strong>
-                <p>
-                  Stand away from a plain, light wall. Avoid shadows, glasses
-                  glare and harsh overhead light.
-                </p>
-              </div>
+              <strong>Lighting</strong>
+              <p>
+                Use even light and a plain background. Avoid shadows and glare.
+              </p>
             </li>
             <li>
-              <span>03</span>
-              <div>
-                <strong>Leave a little room</strong>
-                <p>
-                  Include your full head and shoulders. Check the crown and chin
-                  after automatic framing; the crown is estimated.
-                </p>
-              </div>
+              <strong>Framing</strong>
+              <p>
+                Include your head and shoulders. Check the crown and chin guides
+                after automatic framing. The crown position is estimated.
+              </p>
             </li>
             <li>
-              <span>04</span>
-              <div>
-                <strong>Follow the official instructions</strong>
-                <p>
-                  Some authorities require a photographer or prohibit digital
-                  edits. The selected preset links to the original rules.
-                  Framing checks do not certify acceptance.
-                </p>
-              </div>
+              <strong>Document requirements</strong>
+              <p>
+                Some authorities require professional photos or prohibit edits.
+                Check the official rules before submitting. Framing checks
+                cannot guarantee acceptance.
+              </p>
             </li>
           </ul>
           <div className="privacy-explanation">
             <ShieldCheck size={20} />
             <div>
-              <strong>Your image stays in this tab.</strong>
+              <strong>Photo privacy</strong>
               <p>
-                Models are downloaded from this site. Photo processing runs
-                locally; no photo, facial landmark or mask is sent to a server.
-                Closing the tab clears the editing session.
+                This site downloads the processing models to your browser.
+                Photos, facial landmarks and background masks are processed
+                locally and are never sent to a server. Closing the tab clears
+                your session.
               </p>
             </div>
           </div>
@@ -1258,89 +1205,99 @@ export default function Home() {
         }}
       >
         <DialogContent className="export-dialog">
-          <DialogTitle>Ready for your next step.</DialogTitle>
+          <DialogTitle>Download photo</DialogTitle>
           <DialogDescription>
-            Choose how you’d like to save your photo.
+            {preset.id === 'custom'
+              ? preset.country
+              : `${preset.country} · ${preset.document}`}
           </DialogDescription>
-          <Tabs
-            value={exportMode}
-            onValueChange={(v) => setExportMode(v as string)}
-          >
-            <TabsList className="export-tabs">
-              <TabsTrigger value="single">
-                <ImageIcon size={16} />
-                Single photo
-              </TabsTrigger>
-              <TabsTrigger
-                value="sheet"
-                disabled={preset.digitalOnly || layout.count < 1}
-              >
-                <Printer size={16} />4 × 6 print sheet
-              </TabsTrigger>
-            </TabsList>
-            <TabsContent value="single">
-              <div className="export-summary">
-                <ScanFace size={32} />
-                <div>
-                  <strong>
-                    {outW} × {outH} pixels
-                  </strong>
-                  <p>
-                    {preset.country} · {preset.document}
-                  </p>
-                </div>
-              </div>
-            </TabsContent>
-            <TabsContent value="sheet">
-              <div className="export-summary">
-                <Printer size={32} />
-                <div>
-                  <strong>{layout.count} photos on a 4 × 6″ sheet</strong>
-                  <p>1800 × 1200 px · 300 DPI · Print at 100%, no scaling</p>
-                </div>
-              </div>
-            </TabsContent>
-          </Tabs>
-          <label
-            className="field-label"
-            id="format-label"
-            htmlFor="export-format"
-          >
-            File format
-          </label>
-          <Select
-            value={format}
-            onValueChange={(v) => {
-              if (v) setFormat(v);
-            }}
-          >
-            <SelectTrigger
-              id="export-format"
-              className="document-select"
-              aria-labelledby="format-label"
+          {sheetAvailable && (
+            <Tabs
+              value={exportMode}
+              onValueChange={(v) => {
+                setExportMode(v as string);
+                setExportError('');
+              }}
             >
-              <SelectValue>
-                {format === 'jpeg' ? 'JPG · smaller file' : 'PNG · lossless'}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="jpeg">JPG · smaller file</SelectItem>
-              <SelectItem value="png">PNG · lossless</SelectItem>
-            </SelectContent>
-          </Select>
+              <TabsList className="export-tabs" aria-label="Download layout">
+                <TabsTrigger value="single" disabled={!!busy}>
+                  <ImageIcon size={16} />
+                  Single photo
+                </TabsTrigger>
+                <TabsTrigger value="sheet" disabled={!!busy}>
+                  <Printer size={16} />4 × 6″ sheet
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          )}
+          <div className="export-summary">
+            <strong>
+              {exportMode === 'sheet'
+                ? layout.count === 1
+                  ? `1 photo · ${dimensions}`
+                  : `${layout.count} photos · ${dimensions} each`
+                : dimensions}
+            </strong>
+            {preset.digitalOnly ? (
+              <p>
+                {preset.jpegOnly ? 'JPG' : 'JPG or PNG'} · {fileLimit(preset)}
+              </p>
+            ) : (
+              <p>
+                {exportMode === 'sheet' ? '1800 × 1200' : `${outW} × ${outH}`}{' '}
+                px · 300 dpi
+              </p>
+            )}
+          </div>
+          {!preset.digitalOnly && (
+            <p className="print-instructions">
+              {exportMode === 'sheet' &&
+                'Use 4 × 6 inch paper in landscape orientation. '}
+              Print at actual size (100%). Turn off fit to page and borderless
+              enlargement.
+            </p>
+          )}
+          {!preset.jpegOnly && (
+            <div>
+              <label
+                className="field-label"
+                id="format-label"
+                htmlFor="export-format"
+              >
+                File format
+              </label>
+              <Select
+                value={format}
+                disabled={!!busy}
+                onValueChange={(v) => {
+                  if (v === 'jpeg' || v === 'png') setFormat(v);
+                  setExportError('');
+                }}
+              >
+                <SelectTrigger
+                  id="export-format"
+                  className="document-select"
+                  aria-labelledby="format-label"
+                >
+                  <SelectValue>{format === 'jpeg' ? 'JPG' : 'PNG'}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="jpeg">JPG</SelectItem>
+                  <SelectItem value="png">PNG</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <div className="export-checks">
-            <p>
-              <CheckCircle2 size={15} />
-              Exact export dimensions · no watermark
-            </p>
-            <p>
-              <Info size={15} />
-              Check expression, lighting and official requirements.
-            </p>
+            {!preset.digitalOnly && !sheetAvailable && (
+              <p>
+                This size does not fit on a 4 × 6 inch sheet with cut marks.
+              </p>
+            )}
             {bg !== 'original' && preset.noEdits && (
               <p className="warning-text">
                 <Info size={15} />
-                Background edited: this document requires an unaltered photo.
+                This document requires the original background.
               </p>
             )}
             {!inside && (
@@ -1349,28 +1306,31 @@ export default function Home() {
                 Your crop includes blank edges. Adjust framing first.
               </p>
             )}
-            {format === 'png' && preset.maxKB && (
+            {(preset.id === 'ca-passport' || preset.id === 'fr-id') && (
               <p className="warning-text">
                 <Info size={15} />
-                Use JPG for this document’s upload format and file-size limit.
+                {preset.note}
               </p>
             )}
-            {preset.country === 'Canada' && (
+            {headClipped && (
               <p className="warning-text">
-                <Info size={15} />
-                Canada requires professional photography and printing.
+                Keep the whole head upright and in frame.
+              </p>
+            )}
+            {headOK === false && !headClipped && (
+              <p className="warning-text">
+                Head height falls outside the selected range.
+              </p>
+            )}
+            {exportError && (
+              <p role="alert" className="warning-text">
+                {exportError}
               </p>
             )}
           </div>
           <button
             className="primary-button"
-            disabled={
-              !!busy ||
-              !inside ||
-              (preset.maxKB !== undefined &&
-                format !== 'jpeg' &&
-                exportMode === 'single')
-            }
+            disabled={disabled || !inside}
             onClick={() => void download()}
           >
             {busy ? (
@@ -1378,7 +1338,8 @@ export default function Home() {
             ) : (
               <Download size={17} />
             )}
-            Save {exportMode === 'sheet' ? 'print sheet' : 'photo'}
+            {busy ||
+              (exportMode === 'sheet' ? 'Save print sheet' : 'Save photo')}
           </button>
         </DialogContent>
       </Dialog>
