@@ -28,6 +28,10 @@ npx tsc --noEmit
 
 ## Deploy to Cloudflare Workers
 
+Cloudflare Workers Builds deploys pushes to `main` to the existing `framewell` Worker. The build runs `npm test && npm run build`. On success, `npm run deploy:built` publishes the generated Worker and static assets. Preview builds are disabled.
+
+To deploy manually from a local checkout, run the following commands.
+
 ```sh
 npx wrangler login
 npm run deploy
